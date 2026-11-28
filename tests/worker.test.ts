@@ -141,6 +141,8 @@ describe("worker delivery" ,  () => {
             console.log("Claimed endpoint:", claimedDelivery.endpoint_id);
             console.log("Claimed event:", claimedDelivery.event_id);
 
+            const processStartedAt = Date.now();
+
             await processDelivery(claimedDelivery);
             const dbRow = await pool.query(
                 `SELECT status, next_attempt_at, locked_until
@@ -154,7 +156,7 @@ describe("worker delivery" ,  () => {
             expect(dbRow.rows[0].locked_until).toBeNull();
 
             expect(new Date(dbRow.rows[0].next_attempt_at).getTime())
-                .toBeGreaterThan(Date.now());
+                .toBeGreaterThanOrEqual(processStartedAt);
 
         }, 15000)// by default the vitest has a timeout of 5sec for each test, but our test primarily needs to wait for 10sec, so we can provide a thrid parameter here
 

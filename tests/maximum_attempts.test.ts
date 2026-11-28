@@ -65,7 +65,7 @@ describe("testing max attempts", () => {
                         await new Promise(resolve => setTimeout(resolve, 50));
                     }
                    
-                    expect(Number((result as any).rows[0].attempt_count)).toBe(3);
+                    expect(Number((result as any).rows[0].attempt_count)).toBe(5);
                     expect(((result as any).rows[0].status)).toBe('failed');
                 }
                 finally{

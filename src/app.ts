@@ -256,6 +256,45 @@ app.get(
   },
 );
 
+app.post(  "/deliveries/:id/retry",  validate(IdSchema, "params"),  async (req, res, next) => {
+    const { id } = req.validatedData;
+
+    try {
+
+      const result = await pool.query(
+        `UPDATE deliveries
+         SET status = 'pending',
+             attempt_count = 0,
+             next_attempt_at = NOW(),
+             locked_until = NULL
+         WHERE id = $1
+           AND status = 'failed'
+         RETURNING *`,
+        [id],
+      );
+
+      if (result.rowCount === 0) {
+        const existing = await pool.query(
+          "SELECT status FROM deliveries WHERE id = $1",
+          [id],
+        );
+
+        if (existing.rowCount === 0) {
+          return next(new Error("Delivery not found"));
+        }
+
+        return res
+          .status(409)
+          .json({ error: "Delivery is not in failed state" });
+      }
+
+      res.status(200).json({ message: "success", data: result.rows[0] });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 app.use(endpointHandler); //this middleware is encountered when the endpoint requested in not valid.
 app.use(errorHandler); //this should be declare this middleware at the end.
 
