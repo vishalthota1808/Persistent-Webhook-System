@@ -1,8 +1,8 @@
 //Here, a PostgreSQL database already has a row-lock mechanism in which one particular operation locks a particular row and can only release the lock after that particular transaction finishes. So, here in our project, if a worker A starts a transaction on a particular row, it locks the row and continues with its transaction. Whereas, at the same time, if worker B also tries to use the same particular row, then it waits for the worker A to complete its transaction. so, we use here SKIP LOCKED keyword, which enables worker B to directly skip it and move to other row.
 
 import { pool } from "./db/pool.js";
-import { LEASE_SECONDS , REQUEST_TIMEOUT_MS, POLL_INTERVAL_MS, RETRY_BASE_MS, RETRY_CAP_MS, MAX_ATTEMPTS} from "./config/index.js";
-import { date } from "zod";
+import { LEASE_SECONDS , REQUEST_TIMEOUT_MS, POLL_INTERVAL_MS, RETRY_BASE_MS, RETRY_CAP_MS, MAX_ATTEMPTS, REAPER_INTERVAL_MS} from "./config/index.js";
+import { reapExpiredDeliveries } from "./reaper.js";
 
 export async function claimDelivery() { //its func is just to claim a delivery not to send a http request..
     
@@ -186,6 +186,7 @@ async function sleep(ms : number) {
     return new Promise(resolve => setTimeout(resolve, ms)) //here we create a new promise which has a function setTimeout which is programmed to run a function[resolve] after certain ms. and resolve is a function which marks the promise as completed.
 }
 export async function startWorker(signal?: AbortSignal){ //discalimer this signal is only for one particular test. dont mind.
+    startReaper()
     while(true){
         // console.log("started..")
         if(signal?.aborted){ //this is to make sure to stop the infinitely running worker for a particualr test.
@@ -206,5 +207,20 @@ export async function startWorker(signal?: AbortSignal){ //discalimer this signa
             console.log("Worker iteration Failed!!")
             await sleep(POLL_INTERVAL_MS);
         }
+    }
+}
+
+export async function startReaper(){
+    while(true){
+        try{
+            const deliveries = await reapExpiredDeliveries();
+            console.log("Recovered deliveries: ", deliveries.length)
+            await sleep(REAPER_INTERVAL_MS)
+        }
+        catch(err){
+            console.log("Error in reaper iteration");
+            await sleep(REAPER_INTERVAL_MS)
+        }
+
     }
 }

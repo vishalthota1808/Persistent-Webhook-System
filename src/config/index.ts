@@ -6,6 +6,7 @@ export const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS);
 export const RETRY_BASE_MS = Number(process.env.RETRY_BASE_MS);
 export const RETRY_CAP_MS = Number(process.env.RETRY_CAP_MS);
 export const MAX_ATTEMPTS = Number(process.env.MAX_ATTEMPTS ?? 8);
+export const REAPER_INTERVAL_MS = Number(process.env.REAPER_INTERVAL_MS?? 10000)
 
 
 const configValues = {
