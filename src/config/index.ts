@@ -15,7 +15,8 @@ const configValues = {
   POLL_INTERVAL_MS,
   RETRY_BASE_MS,
   RETRY_CAP_MS,
-  MAX_ATTEMPTS
+  MAX_ATTEMPTS,
+  REAPER_INTERVAL_MS
 };
 
 for (const [key, value] of Object.entries(configValues)) {
