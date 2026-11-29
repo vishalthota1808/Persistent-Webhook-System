@@ -130,7 +130,7 @@ export async function processDelivery(delivery : any) {
         }
         await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, null, attemptRecord.rows[0].id])
         // await pool.query(`UPDATE deliveries SET last_error = $1, status = $2, locked_until = $3, next_attempt_at = $4 WHERE id = $5`, [null, 'delivered', null, null, deliveryData.delivery_id])
-        await markDelivered(delivery.id)
+        await markDelivered(delivery.id, deliveryData.attempt_count)
         console.log("Webhook delivered successfully:", delivery.id);
     }
     catch(err){
@@ -147,11 +147,11 @@ export async function processDelivery(delivery : any) {
                 capMs: RETRY_CAP_MS
             }
         );
-        await markFailed(delivery.id, failureReason, delayMs)
+        await markFailed(delivery.id, failureReason, delayMs, delivery.attempt_count)
     }
 }
 
-async function markDelivered(deliveryId : string){
+async function markDelivered(deliveryId : string, attempt_count: number){
     const response  = await pool.query(`
             UPDATE deliveries
             SET status = 'delivered',
@@ -159,14 +159,15 @@ async function markDelivered(deliveryId : string){
                 last_error = NULL
             WHERE id = $1
             AND status = 'in_flight'
-        `, [deliveryId]);
+            AND attempt_count = $2
+        `, [deliveryId, attempt_count]);
 
     if(response.rowCount == 0){
         throw new Error("Delivery is not in in_flight state.")
     }
 }
 
-async function markFailed(deliveryId : string, errorMsg : string, delayMs: number) {
+async function markFailed(deliveryId : string, errorMsg : string, delayMs: number, attempt_count: number) {
     const response = await pool.query(`
         UPDATE deliveries
         SET status = 'pending',
@@ -174,8 +175,9 @@ async function markFailed(deliveryId : string, errorMsg : string, delayMs: numbe
             next_attempt_at = now() + ($3 * interval '1 millisecond'),
             last_error = $2
         WHERE id = $1
-        AND status = 'in_flight';
-        `, [deliveryId, errorMsg, delayMs])
+        AND status = 'in_flight'
+        AND attempt_count = $4;
+        `, [deliveryId, errorMsg, delayMs, attempt_count])
     
     if(response.rowCount == 0){
         throw new Error("Delivery is not in in_flight state.");
