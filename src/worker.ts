@@ -39,9 +39,17 @@ export async function claimDelivery() { //its func is just to claim a delivery n
         [id, LEASE_SECONDS]
       );
     
+      const delivery = updateResult.rows[0];
+    
+      //the attempt row is created in the same transaction as the claim. a crash after claiming can then never leave a delivery in_flight with no attempt row for the reaper to close.
+      const attemptResult = await client.query(
+        `INSERT INTO attempts (delivery_id) VALUES ($1) RETURNING id`,
+        [delivery.id]
+      );
+    
       await client.query("COMMIT"); //end the transaction
     
-      const delivery = updateResult.rows[0];
+      delivery.attempt_id = attemptResult.rows[0].id;
     
       return delivery;
     } catch (error) {
@@ -70,7 +78,8 @@ export async function processDelivery(delivery : any) {
     let elapsedTime: any = null;
     let response: any = null;
     let errorMessage: any = null;
-    let attemptRecord: any = null;
+    //created atomically by claimDelivery, so every claimed delivery already has its attempt row.
+    const attemptId = delivery.attempt_id;
     try{
 
         const result = await pool.query(
@@ -101,7 +110,6 @@ export async function processDelivery(delivery : any) {
             };
 
         const startTime = Date.now();
-        attemptRecord = await pool.query(`INSERT INTO attempts (delivery_id) VALUES ($1) RETURNING id`, [deliveryData.id])
         response = await fetch(deliveryData.url, { //POST request to requrired endpoint
         method: "POST",
         headers: {
@@ -119,16 +127,16 @@ export async function processDelivery(delivery : any) {
             if(deliveryData.attempt_count>= MAX_ATTEMPTS){
                 console.log("MAX ATTEMPTS REACHED", deliveryData.id);
                 await pool.query(`UPDATE deliveries SET status = 'failed', locked_until = NULL, last_error = $2 WHERE id = $1 AND status = 'in_flight'`, [deliveryData.id, errorMessage])
-                await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, errorMessage, attemptRecord.rows[0].id])
+                await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, errorMessage, attemptId])
                 return;
             }
             else{
-                await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, errorMessage, attemptRecord.rows[0].id])
+                await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, errorMessage, attemptId])
                 throw new Error(`Webhook request failed with status ${response.status}`);
             }
             // await pool.query(`UPDATE deliveries SET last_error = $1, status = $2, locked_until = $3, next_attempt_at = now() + interval '5 seconds' WHERE id = $4`, [errorMessage, 'pending', null, deliveryData.delivery_id])
         }
-        await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, null, attemptRecord.rows[0].id])
+        await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, null, attemptId])
         // await pool.query(`UPDATE deliveries SET last_error = $1, status = $2, locked_until = $3, next_attempt_at = $4 WHERE id = $5`, [null, 'delivered', null, null, deliveryData.delivery_id])
         await markDelivered(delivery.id, deliveryData.attempt_count)
         console.log("Webhook delivered successfully:", delivery.id);
@@ -137,8 +145,8 @@ export async function processDelivery(delivery : any) {
         // when fetch throws (e.g. AbortSignal timeout / network error) there is no response object,
         // so fall back to the error message and store a NULL response status.
         const failureReason = errorMessage ?? (err instanceof Error ? err.message : String(err));
-        if (attemptRecord) {
-            await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime? elapsedTime:0, response?.status ?? null, failureReason, attemptRecord.rows[0].id])
+        if (attemptId) {
+            await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime? elapsedTime:0, response?.status ?? null, failureReason, attemptId])
         }
         const delayMs = computeRetryDelayMs(
             delivery.attempt_count,
@@ -188,6 +196,7 @@ async function sleep(ms : number) {
     return new Promise(resolve => setTimeout(resolve, ms)) //here we create a new promise which has a function setTimeout which is programmed to run a function[resolve] after certain ms. and resolve is a function which marks the promise as completed.
 }
 export async function startWorker(signal?: AbortSignal){ //discalimer this signal is only for one particular test. dont mind.
+    console.log("worker started")
     startReaper()
     while(true){
         // console.log("started..")

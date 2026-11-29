@@ -9,10 +9,13 @@ async function createDelivery({
     status,
     attemptCount,
     lockedUntil,
+    hasOpenAttempt = true,
 }: {
     status: string;
     attemptCount: number;
     lockedUntil: string;
+    //a crashed worker inserts its attempt row before sending the request and dies before updating it, so by default we simulate that open row.
+    hasOpenAttempt?: boolean;
 }) {
     const endpoint = await pool.query(
         "INSERT INTO endpoints (url, secret) VALUES ($1, $2) RETURNING id",
@@ -30,6 +33,12 @@ async function createDelivery({
          RETURNING id`,
         [event.rows[0].id, endpoint.rows[0].id, status, attemptCount],
     );
+
+    if (hasOpenAttempt) {
+        await pool.query("INSERT INTO attempts (delivery_id) VALUES ($1)", [
+            delivery.rows[0].id,
+        ]);
+    }
 
     return delivery.rows[0].id;
 }
@@ -118,11 +127,14 @@ describe("reapExpiredDeliveries", () => {
         expect(delivery.rows[0].status).toBe("in_flight");
 
         const attempts = await pool.query(
-            "SELECT COUNT(*)::int AS count FROM attempts WHERE delivery_id = $1",
+            "SELECT response_status, error FROM attempts WHERE delivery_id = $1",
             [id],
         );
 
-        expect(attempts.rows[0].count).toBe(0);
+        //the reaper must leave the open attempt of a live delivery untouched
+        expect(attempts.rows).toHaveLength(1);
+        expect(attempts.rows[0].response_status).toBeNull();
+        expect(attempts.rows[0].error).toBeNull();
     });
 
     it("should return an empty array when there are no expired deliveries", async () => {

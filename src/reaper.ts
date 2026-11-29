@@ -1,6 +1,7 @@
 import { MAX_ATTEMPTS } from "./config/index.js";
 import { pool } from "./db/pool.js";
 export async function reapExpiredDeliveries(){
+    console.log("reaper started")
     //SQL query for updating in_filght crashed delivereis to pending or failed. we need to select the id again in the lower partsof the query to use ORDER LIMIT etc.
     const client = await pool.connect();
     try{
@@ -27,8 +28,18 @@ export async function reapExpiredDeliveries(){
 
             const deliveries = response.rows;
             for(const delivery of deliveries){
+                //the claim creates the attempt row in the same transaction as claiming, so every expired lease has an open attempt row (response_status and error are NULL). close that row instead of inserting a new attempt, because one attempt should be exactly one row in attempts.
                 await client.query(`
-                        INSERT INTO attempts (response_status, error, delivery_id) VALUES (NULL, 'lease expired', $1)`, [delivery.id])
+                        UPDATE attempts
+                        SET error = 'lease expired'
+                        WHERE id = (
+                            SELECT id FROM attempts
+                            WHERE delivery_id = $1
+                                AND response_status IS NULL
+                                AND error IS NULL
+                            ORDER BY started_at DESC
+                            LIMIT 1
+                        )`, [delivery.id])
             }
             await client.query("COMMIT");
             return deliveries;

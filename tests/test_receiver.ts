@@ -9,14 +9,15 @@ export const receiverState = {
     payload: null as any,
     responseStatus: 200,
     delayMs: 0,
-    concurencyDelay : 0
+    concurencyDelay : 0,
+    receivedSignal: false
 };
 export const count = {
   requestCount: 0
 } 
 receiver.post("/webhook", async (req, res) => {
   count.requestCount = count.requestCount+1;
-  
+  receiverState.receivedSignal = true;
   
   receiverState.payload = req.body;
   await new Promise(resolve => setTimeout(resolve, receiverState.delayMs)); // this isfor testing REQUEST_TIMEOUTs.
