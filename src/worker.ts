@@ -3,6 +3,7 @@
 import { pool } from "./db/pool.js";
 import { LEASE_SECONDS , REQUEST_TIMEOUT_MS, POLL_INTERVAL_MS, RETRY_BASE_MS, RETRY_CAP_MS, MAX_ATTEMPTS, REAPER_INTERVAL_MS} from "./config/index.js";
 import { reapExpiredDeliveries } from "./reaper.js";
+import { signPayload } from "./signing.js";
 
 export async function claimDelivery() { //its func is just to claim a delivery not to send a http request..
     
@@ -109,13 +110,23 @@ export async function processDelivery(delivery : any) {
             data: deliveryData.payload,
             };
 
+        //serialize once: the exact string we sign must be the exact body we send
+        const body = JSON.stringify(payload);
+
+        //incorporating authentication using secret
+        const unixTimestamp = Math.floor(Date.now() / 1000); //fresh timestamp for every attempt
+        const signature = signPayload(deliveryData.secret, deliveryData.id, unixTimestamp, body);
+
         const startTime = Date.now();
         response = await fetch(deliveryData.url, { //POST request to requrired endpoint
         method: "POST",
         headers: {
-            "Content-Type": "application/json",
+            'Content-Type': 'application/json',
+            'webhook-id': deliveryData.id,
+            'webhook-timestamp': unixTimestamp.toString(),
+            'webhook-signature': signature
         },
-        body: JSON.stringify(payload),
+        body: body,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), //this is for our Request time out
         redirect: "manual",
         });
