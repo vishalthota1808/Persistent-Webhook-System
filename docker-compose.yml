@@ -1,16 +1,68 @@
 services:
-  db: 
+  postgres: 
     image: postgres:16
-    container_name: webhooks-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-webhooks_dev}
     ports:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+  api:
+    build: . #tell the docker compose to build the build an image using the dockerfile present in the cd
+    ports:
+      - "3000:3000"
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-webhooks_dev}
+      PORT: 3000
+    command: sh -c "node dist/db/run-migrations.js && exec node dist/server.js"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    image: webhook-api
+    restart: unless-stopped
+
+  worker:
+    build: .
+    image: webhook-api
+    init: true
+    command: ["node", "dist/worker_runner.js"]
+    environment:
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-webhooks_dev}
+      LEASE_SECONDS: ${LEASE_SECONDS:-60}
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-10000}
+      POLL_INTERVAL_MS: ${POLL_INTERVAL_MS:-1000}
+      RETRY_BASE_MS: ${RETRY_BASE_MS:-100}
+      RETRY_CAP_MS: ${RETRY_CAP_MS:-2000}
+      MAX_ATTEMPTS: ${MAX_ATTEMPTS:-8}
+      REAPER_INTERVAL_MS: ${REAPER_INTERVAL_MS:-10000}  
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    
 
 volumes:
   pgdata:
