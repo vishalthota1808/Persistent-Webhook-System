@@ -107,9 +107,18 @@ app.post("/events", validate(eventSchema), async (req, res, next) => {
   try {
     await client.query("BEGIN");
     const eventResult = await client.query(
-      "INSERT INTO events (type, payload, idempotency_key) VALUES ($1, $2, $3) RETURNING id",
+      "INSERT INTO events (type, payload, idempotency_key) VALUES ($1, $2, $3) ON CONFLICT (idempotency_key) DO NOTHING RETURNING *",
       [type, data, idempotencyKey],
     );
+    if(eventResult.rowCount == 0){
+      console.log("event already exists..");
+      const existingEvent = await client.query(`SELECT * FROM events WHERE idempotency_key = $1`, [idempotencyKey]);
+      await client.query("COMMIT");
+      return res.status(201).json({
+        event_id: existingEvent.rows[0].id,
+        deliveries_created: 0,
+      });
+    }
     const eventId = eventResult.rows[0].id;
     const deliveryResult = await client.query(
       "INSERT INTO deliveries (event_id, endpoint_id) SELECT $1, id FROM endpoints WHERE active = TRUE",

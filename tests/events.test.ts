@@ -121,7 +121,7 @@ it("should rollback the event if delivery creation fails", async () => {
     }
 });
 
-    it("should reject duplicate events with the same idempotency key", async () => {
+    it("should return the existing event for a duplicate idempotency key", async () => {
     const event = {
         type: "user.created",
         data: {},
@@ -137,8 +137,13 @@ it("should rollback the event if delivery creation fails", async () => {
         .send(event);
 
     expect(firstResponse.status).toBe(201);
-    expect(secondResponse.status).toBe(500);
+    expect(secondResponse.status).toBe(201);
 
+    // Same event is returned, and no new deliveries are fanned out.
+    expect(secondResponse.body.event_id).toBe(firstResponse.body.event_id);
+    expect(secondResponse.body.deliveries_created).toBe(0);
+
+    // Only one row was actually inserted.
     const result = await pool.query(
         "SELECT COUNT(*)::int AS count FROM events"
     );
