@@ -6,18 +6,22 @@ import { pool } from "../src/db/pool.js";
 
 export const receiver = express();
 
-type RawBodyRequest = express.Request & { rawBody?: Buffer };
+type RawBodyRequest = express.Request & { rawBody?: Buffer }; //adding rawBody as a new parameter for express.Request
 
 // Preserve the exact bytes that arrived. The HMAC must be checked against the
 // bytes the worker signed, not a re-serialized JSON object (key order and
 // whitespace could differ and produce a false mismatch). and also different clients may generate diff strings on a given object
 receiver.use(
   express.json({
-    verify: (req, _res, buf) => {
+    verify: (req, _res, buf) => { 
       (req as RawBodyRequest).rawBody = Buffer.from(buf);
     },
   })
 );
+
+//here we are accessing the req before express changes it. bcoz the express's parse json may change the exact bytes or may differ.
+//so we grab the req before it parses and stores it with verify().
+//buf is the original request body as a Buffer. so verify enables us to copy the bytes and store them in rawBody param.
 
 const SECRET_PREFIX = "whsec_";
 const MAX_TIMESTAMP_SKEW_SECONDS = 5 * 60; // five minutes
@@ -121,7 +125,7 @@ async function authorize(req: RawBodyRequest): Promise<string | null> {
   }
 
   // Recreate exactly the message signPayload() hashed.
-  const message = `${webhookId}.${timestampHeader}.${req.rawBody.toString("utf8")}`;
+  const message = `${webhookId}.${timestampHeader}.${req.rawBody.toString("utf8")}`; //builds the same string s using our bytes stored in rawBody.
   const expectedSignature = createHmac("sha256", key).update(message).digest();
 
   // Decode the received Base64 signature to raw bytes, then compare bytes.
