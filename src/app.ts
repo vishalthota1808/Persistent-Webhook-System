@@ -153,7 +153,7 @@ app.get(
         [params.type, params.limit],
       );
       //this is a conditional query statement...., where ::TEXT is explicit typecasting because for null value it may not determine the data type
-      res.status(200).json({ message: "success", data: data });
+      res.status(200).json({ message: "success", data: data.rows });
     } catch (err) {
       next(err);
     }

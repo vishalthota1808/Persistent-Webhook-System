@@ -137,7 +137,11 @@ export async function processDelivery(delivery : any) {
         if (!response.ok) {// status code of 2xx gives ok and rest 3xx, 4xx, 5xx are failed
             if(deliveryData.attempt_count>= MAX_ATTEMPTS){
                 console.log("MAX ATTEMPTS REACHED", deliveryData.id);
-                await pool.query(`UPDATE deliveries SET status = 'failed', locked_until = NULL, last_error = $2 WHERE id = $1 AND status = 'in_flight'`, [deliveryData.id, errorMessage])
+                // Fence on the attempt_count this worker actually claimed. The reaper may
+                // have released the delivery and another worker may have re-claimed it
+                // while this request was in flight. In that case rowCount is 0 and
+                // markPermanentlyFailed throws instead of overwriting the new claim.
+                await markPermanentlyFailed(deliveryData.id, errorMessage, delivery.attempt_count);
                 await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime, response.status, errorMessage, attemptId])
                 return;
             }
@@ -159,6 +163,15 @@ export async function processDelivery(delivery : any) {
         if (attemptId) {
             await pool.query(`UPDATE attempts SET duration_ms = $1,  response_status = $2, error = $3 WHERE id = $4`, [elapsedTime? elapsedTime:0, response?.status ?? null, failureReason, attemptId])
         }
+        // A thrown error (network failure, timeout, invalid signing secret, ...)
+        // has no response, so the MAX_ATTEMPTS check in the non-2xx branch above
+        // is skipped. Without this check those deliveries would retry forever.
+        if (delivery.attempt_count >= MAX_ATTEMPTS) {
+            console.log("MAX ATTEMPTS REACHED", delivery.id);
+            await markPermanentlyFailed(delivery.id, failureReason, delivery.attempt_count);
+            return;
+        }
+
         const delayMs = computeRetryDelayMs(
             delivery.attempt_count,
             {
@@ -170,12 +183,29 @@ export async function processDelivery(delivery : any) {
     }
 }
 
+async function markPermanentlyFailed(deliveryId : string, errorMsg : string, attempt_count: number) {
+    const response = await pool.query(`
+        UPDATE deliveries
+        SET status = 'failed',
+            locked_until = NULL,
+            last_error = $2
+        WHERE id = $1
+        AND status = 'in_flight'
+        AND attempt_count = $3
+    `, [deliveryId, errorMsg, attempt_count]);
+
+    if(response.rowCount == 0){
+        throw new Error("Delivery is not in in_flight state.");
+    }
+}
+
 async function markDelivered(deliveryId : string, attempt_count: number){
     const response  = await pool.query(`
             UPDATE deliveries
             SET status = 'delivered',
                 locked_until = NULL,
-                last_error = NULL
+                last_error = NULL,
+                delivered_at = now()
             WHERE id = $1
             AND status = 'in_flight'
             AND attempt_count = $2

@@ -152,3 +152,23 @@ it("should rollback the event if delivery creation fails", async () => {
 });
 
 });
+
+describe("GET /events", () => {
+    it("should return events as a plain array", async () => {
+        await request(app)
+            .post("/events")
+            .send({
+                type: "user.created",
+                data: { name: "list" },
+                idempotency_key: "list-events-1",
+            });
+
+        const response = await request(app).get("/events");
+
+        expect(response.status).toBe(200);
+        expect(response.body.message).toBe("success");
+        expect(Array.isArray(response.body.data)).toBe(true);
+        expect(response.body.data).toHaveLength(1);
+        expect(response.body.data[0].type).toBe("user.created");
+    });
+});
